@@ -282,8 +282,17 @@ export function throwStone(g) { // interrupt a telegraph: stun the nearest foe i
   const p = g.player;
   if (g.over) return false;
   if (p.stones <= 0) { log(g, 'No stones left.'); return false; }
+  // Target priority: a stone is an interrupt first and damage second, so aim
+  // at the foe whose telegraph actually covers your tile (biggest hit first),
+  // then any other telegraphing foe, and only then the nearest body. Aiming at
+  // merely the nearest foe wasted the stun on enemies that were not about to
+  // hit you while a slam resolved anyway.
+  const coversMe = f => f.intent?.tiles.some(([x, y]) => x === p.x && y === p.y) ? 1 : 0;
   const targets = g.foes.filter(f => f.hp > 0 && dist(f, p) <= 5 && lineOfSight(g, p, f))
-    .sort((a, b) => dist(a, p) - dist(b, p));
+    .sort((a, b) =>
+      coversMe(b) - coversMe(a) ||
+      (b.intent?.dmg ?? 0) - (a.intent?.dmg ?? 0) ||
+      dist(a, p) - dist(b, p));
   if (!targets.length) { log(g, 'No foe within stone range (5, needs line of sight).'); return false; }
   const foe = targets[0]; p.stones--; foe.hp -= 2; foe.stun = 1; foe.aggro = true;
   const cancelled = foe.intent ? ` Its telegraphed ${foe.intent.kind} is CANCELLED.` : '';
@@ -296,8 +305,9 @@ export function throwStone(g) { // interrupt a telegraph: stun the nearest foe i
 // ---- enemy phase: resolve telegraphs first, then move, then telegraph anew ----
 function hurtPlayer(g, raw, source) {
   const p = g.player;
-  let dmg = Math.max(1, raw - (p.gear.has('cloak') ? 1 : 0));
-  if (g.tiles[p.y][p.x] === 'T') dmg = Math.max(1, dmg - 2);
+  // Same mitigation the telegraph label promised (cloak, pine cover); brace,
+  // chosen after the label was written, is the only extra reduction.
+  let dmg = predictedDamage(g, raw);
   if (p.braced) dmg = Math.max(1, Math.ceil(dmg / 2));
   p.hp -= dmg;
   log(g, `${source} hits you for ${dmg}. HP ${Math.max(0, p.hp)}/${p.maxHp}.`);
@@ -323,27 +333,51 @@ function resolveIntent(g, foe) {
     return;
   }
   if (!onTile) { log(g, `The ${foe.name}'s ${it.kind} misses — you read the telegraph.`); return; }
-  if (it.kind === 'shot' && !lineOfSight(g, foe, p)) { log(g, `The ${foe.name}'s shot thuds into cover. Pine and rock break its line.`); return; }
+  if ((it.kind === 'shot' || it.kind === 'hex') && !lineOfSight(g, foe, p)) {
+    log(g, it.kind === 'hex'
+      ? `The ${foe.name}'s hex unravels on cover. Pine and rock break its line.`
+      : `The ${foe.name}'s shot thuds into cover. Pine and rock break its line.`);
+    return;
+  }
   if (it.kind === 'pounce') { const t = it.tiles[0]; if (!foeAt(g, t[0], t[1])) { foe.x = t[0]; foe.y = t[1]; } }
   hurtPlayer(g, foe.dmg, `The ${foe.name}'s ${it.kind}`);
 }
+// Damage the player would actually take from `raw` right now, after cloak and
+// pine cover (brace is chosen later, so labels say "brace halves it" instead of
+// baking it in). hurtPlayer uses this too, so the telegraph can never lie.
+export function predictedDamage(g, raw) {
+  const p = g.player;
+  let dmg = Math.max(1, raw - (p.gear.has('cloak') ? 1 : 0));
+  if (g.tiles[p.y][p.x] === 'T') dmg = Math.max(1, dmg - 2);
+  return dmg;
+}
 function planIntent(g, foe) {
   const p = g.player, d = dist(foe, p);
+  const hit = predictedDamage(g, foe.dmg);
   const tilesAround = (cx, cy) => { const t = [];
     for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) t.push([x, y]); return t; };
-  if ((foe.type === 'brute' || foe.type === 'beast') && d <= 2)
-    return { kind: 'slam', urgent: 3, tiles: tilesAround(p.x, p.y), dmg: foe.dmg, label: `SLAM 3x3 around you for ${foe.dmg} — leave the red square` };
+  // Slam is centred on the FOE, not the player: a 3x3 centred on the player
+  // cannot be escaped in one step, which made the telegraph a lie. Centred on
+  // the brute, stepping directly away (or stunning it) genuinely dodges, while
+  // sidestepping along its flank still gets clipped — bait, then punish.
+  if ((foe.type === 'brute' || foe.type === 'beast') && d <= 1)
+    return { kind: 'slam', urgent: 3, tiles: tilesAround(foe.x, foe.y), dmg: foe.dmg,
+      label: `SLAM 3x3 around itself for ${hit} (brace halves it) — step straight away from it, not along its flank` };
   if (foe.type === 'ram' && (foe.x === p.x || foe.y === p.y) && d >= 2 && d <= 5) {
     const dx = Math.sign(p.x - foe.x), dy = Math.sign(p.y - foe.y), tiles = [];
     for (let i = 1; i <= d + 1; i++) tiles.push([foe.x + dx * i, foe.y + dy * i]);
-    return { kind: 'charge', tiles, dx, dy, dmg: foe.dmg, label: `CHARGE down the red line for ${foe.dmg} — sidestep and it stuns itself` };
+    return { kind: 'charge', tiles, dx, dy, dmg: foe.dmg, label: `CHARGE down the red line for ${hit} — sidestep and it stuns itself on the rock behind you` };
   }
+  // Wraiths used to be plain strikers; now they hex from range, so the altar
+  // fight forces movement between strikes instead of a stationary trade.
+  if (foe.type === 'wraith' && d >= 2 && d <= 4 && lineOfSight(g, foe, p))
+    return { kind: 'hex', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `HEX on your tile for ${hit} — step off it or break line of sight behind pine T / rock #` };
   if (foe.type === 'slinger' && d >= 2 && d <= 6 && lineOfSight(g, foe, p))
-    return { kind: 'shot', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `SHOT at your tile for ${foe.dmg} — break line of sight or stand in pine T` };
+    return { kind: 'shot', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `SHOT at your tile for ${hit} — break line of sight or stand in pine T (-2 damage)` };
   if (foe.type === 'wolf' && d >= 2 && d <= 3 && lineOfSight(g, foe, p))
-    return { kind: 'pounce', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `POUNCE onto your tile for ${foe.dmg} — any step dodges it` };
+    return { kind: 'pounce', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `POUNCE onto your tile for ${hit} — any step dodges it, then it is beside you` };
   if (d === 1)
-    return { kind: 'strike', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `STRIKE your tile for ${foe.dmg} — step away, stun it, or trade blows` };
+    return { kind: 'strike', tiles: [[p.x, p.y]], dmg: foe.dmg, label: `STRIKE your tile for ${hit} — step away, stun it (f), brace (b), or trade blows` };
   return null;
 }
 function stepToward(g, foe) {
@@ -387,11 +421,20 @@ export function choices(g) {
   const p = g.player, out = [];
   const threats = g.foes.filter(f => f.hp > 0 && f.intent?.tiles.some(([x, y]) => x === p.x && y === p.y));
   for (const f of threats) out.push(`⚠ ${f.name}: ${f.intent.label}.`);
+  // A foe you can finish this turn is a real option the old menu never named:
+  // bumping it removes its telegraph permanently, unlike a one-turn stun.
+  const myHit = 3 + (p.gear.has('axe') ? 1 : 0) + (g.tiles[p.y][p.x] === '^' ? 1 : 0) + p.focus;
+  const finishable = g.foes.find(f => f.hp > 0 && f.hp <= myHit && dist(f, p) === 1);
+  if (finishable) out.push(`Finish it: bump the ${finishable.name} (${finishable.hp} HP) — your hit deals ${myHit}, so its telegraph dies with it.`);
+  const incoming = threats.reduce((sum, f) => sum + predictedDamage(g, f.intent.dmg), 0);
   if (threats.length) {
+    out.push(`Staying put costs about ${incoming} HP next turn (brace b would roughly halve it).`);
     out.push('Move off the red tiles (arrows/WASD) — telegraphs hit tiles, not you.');
-    if (p.stones > 0) out.push(`Throw a stone (f, ${p.stones} left): 2 dmg + stun, cancels one telegraph.`);
+    if (p.stones > 0) out.push(`Throw a stone (f, ${p.stones} left): 2 dmg + stun, cancels the worst telegraph covering you.`);
     out.push('Brace (b): halve the hit and keep your ground / high ground ^.');
-    if (p.tonics > 0 && p.hp < p.maxHp) out.push(`Drink a tonic (q, ${p.tonics} left): +8 HP, but telegraphs still resolve.`);
+    if (p.tonics > 0 && p.hp < p.maxHp) out.push(p.hp <= incoming
+      ? `Drink a tonic NOW (q, ${p.tonics} left): +8 HP — at ${p.hp} HP the incoming ${incoming} would kill you.`
+      : `Drink a tonic (q, ${p.tonics} left): +8 HP, but telegraphs still resolve.`);
     out.push('Retreat through a pass (+): foes lose you across regions.');
   } else {
     const near = g.foes.filter(f => f.hp > 0 && f.aggro).sort((a, b) => dist(a, p) - dist(b, p))[0];
