@@ -40,13 +40,26 @@ export function render(g) {
   $('seedLabel').textContent = `Seed ${g.seed}`;
   $('quest').innerHTML = `<b>Quest:</b> ${esc(QUESTS[g.quest].verb)}${g.objectiveDone ? ' — DONE, return to &lt; in Region 1' : ' in Region 9 · Summit Shrine'}`;
   $('clue').textContent = g.clue;
-  $('hp').innerHTML = `HP <b>${Math.max(0, p.hp)}/${p.maxHp}</b> <span class="bar"><span style="width:${Math.max(0, p.hp / p.maxHp * 100)}%"></span></span>` +
-    ` · Turn ${g.turn} · Kills ${g.kills}${p.focus ? ` · Focus +${p.focus}` : ''}${g.returnChanged ? ' · <span class="warn">PASS CHANGED</span>' : ''}`;
-  const gear = [...p.gear].map(k => `${GEAR[k].glyph} ${GEAR[k].name}`).join(' · ') || 'none yet — gear gates the danger ahead';
-  $('gear').innerHTML = `<b>Gear:</b> ${esc(gear)}<br><b>Pack:</b> ! tonic x${p.tonics} (q) · o stones x${p.stones} (f, stun)`;
-  const intents = g.foes.filter(f => f.hp > 0 && f.intent).sort((a, b) => dist(a, p) - dist(b, p));
-  $('intent').innerHTML = '<b>Enemy intent (resolves next turn):</b>' + (intents.length
-    ? intents.slice(0, 4).map(f => `<div class="intent-line">${f.glyph} ${esc(f.name)} ${f.hp}HP — ${esc(f.intent.label)}</div>`).join('')
+  // Low HP turns the bar amber, then the whole readout warns — dying to a
+  // telegraph you could see coming should never be a surprise.
+  const hpPct = Math.max(0, p.hp / p.maxHp * 100);
+  const hpBarColour = hpPct <= 25 ? '#ff3b3b' : hpPct <= 50 ? '#e08a3c' : '#e04a5a';
+  $('hp').innerHTML = `HP <b${hpPct <= 25 ? ' class="warn"' : ''}>${Math.max(0, p.hp)}/${p.maxHp}</b> <span class="bar"><span style="width:${hpPct}%;background:${hpBarColour}"></span></span>` +
+    ` · Turn ${g.turn} · Kills ${g.kills}${p.focus ? ` · Focus +${p.focus}` : ''}${p.braced ? ' · BRACED' : ''}${g.returnChanged ? ' · <span class="warn">PASS CHANGED</span>' : ''}` +
+    (hpPct <= 25 && p.tonics > 0 ? ` <span class="warn">— tonic ready (q, x${p.tonics})</span>` : '');
+  const gearLines = [...p.gear].map(k => esc(`${GEAR[k].glyph} ${GEAR[k].name} — ${GEAR[k].note}`));
+  $('gear').innerHTML = `<b>Gear:</b> ${gearLines.length ? '<br>' + gearLines.join('<br>') : 'none yet — gear gates the danger ahead'}` +
+    `<br><b>Pack:</b> ! tonic x${p.tonics} (q, +8 HP) · o stones x${p.stones} (f, 2 dmg + stun, cancels worst telegraph on you)`;
+  // Threats covering YOUR tile first (marked ON YOU), then other telegraphs by
+  // distance — the panel should answer "am I about to be hit, and by whom?"
+  // before it lists every red tile on the map.
+  const onMe = f => f.intent.tiles.some(([x, y]) => x === p.x && y === p.y);
+  const intents = g.foes.filter(f => f.hp > 0 && f.intent)
+    .sort((a, b) => (onMe(b) - onMe(a)) || dist(a, p) - dist(b, p));
+  const threatCount = intents.filter(onMe).length;
+  $('intent').innerHTML = `<b>Enemy intent (resolves next turn)${threatCount ? ` — <span class="warn">${threatCount} ON YOU</span>` : ''}:</b>` + (intents.length
+    ? intents.slice(0, 4).map(f => `<div class="intent-line">${onMe(f) ? '⚠ ON YOU · ' : ''}${f.glyph} ${esc(f.name)} ${f.hp}/${f.maxHp}HP, ${dist(f, p)} tiles — ${esc(f.intent.label)}</div>`).join('')
+      + (intents.length > 4 ? `<div class="dim">…and ${intents.length - 4} more telegraph(s) farther away.</div>` : '')
     : '<div class="dim">No telegraphs right now. Foes telegraph before they strike — always.</div>');
   $('choices').innerHTML = '<b>Your tactical choices:</b>' + choices(g).map(c => `<div>• ${esc(c)}</div>`).join('');
   // 3x3 region minimap, numbered as the pass climbs
