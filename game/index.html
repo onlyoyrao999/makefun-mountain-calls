@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When the Mountain Calls — The ASCII Roguelike</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0b0f14; color:#d7e0ea; font-family:ui-monospace,Menlo,Consolas,monospace; }
+  header { display:flex; gap:14px; align-items:center; padding:8px 14px; background:#121a24; border-bottom:2px solid #2c4258; flex-wrap:wrap; }
+  header h1 { font-size:17px; white-space:nowrap; margin:0; color:#ffd479; letter-spacing:.5px; }
+  header .sub { color:#8fb3d9; font-size:12px; }
+  input, button { font:inherit; font-size:13px; background:#1b2836; color:#d7e0ea; border:1px solid #3a5878; border-radius:4px; padding:3px 8px; }
+  button { cursor:pointer; } button:hover { background:#27405c; }
+  main { display:flex; gap:12px; padding:10px 14px; align-items:flex-start; }
+  #map { font-size:17.5px; line-height:1.08; letter-spacing:2px; background:#0e141d; border:2px solid #2c4258;
+         border-radius:6px; padding:8px 10px; white-space:pre; user-select:none; }
+  .t { display:inline-block; width:1ch; text-align:center; border-radius:2px; }
+  .rock { color:#5b6b7d; } .pine { color:#3fae6a; } .scree { color:#9a8a70; } .ice { color:#7fd4ff; }
+  .high { color:#c9a86a; } .floor { color:#33424f; } .door { color:#ffd479; font-weight:bold; }
+  .gate { color:#ff9d5c; font-weight:bold; } .exit { color:#7dff9a; font-weight:bold; }
+  .rubble { color:#ff7a6b; font-weight:bold; } .altar,.relic { color:#ffe95c; font-weight:bold; }
+  .gear { color:#ffd479; font-weight:bold; } .item { color:#ff8fd0; }
+  .foe { font-weight:bold; } .foe-wolf{color:#ffb35c} .foe-ram{color:#e8e3d5} .foe-slinger{color:#c792ff}
+  .foe-brute{color:#ff6b6b} .foe-wraith{color:#9be7ff} .foe-beast{color:#ff3b3b}
+  .stunned { opacity:.45; text-decoration:line-through; }
+  .player { color:#fff; background:#2e7d4f; font-weight:bold; border-radius:3px; }
+  .danger { background:rgba(255,45,45,.65) !important; box-shadow:inset 0 0 0 2px #ff5a5a; color:#fff !important; outline:1px solid rgba(255,90,90,.8); }
+  .remembered { opacity:.45; } .unseen { opacity:.16; }
+  aside { width:430px; min-width:360px; display:flex; flex-direction:column; gap:6px; font-size:12.5px; }
+  .panel { background:#121a24; border:1px solid #2c4258; border-radius:6px; padding:6px 10px; line-height:1.38; }
+  #region { font-size:17px; color:#ffd479; font-weight:bold; }
+  #clue { color:#a8e6b0; } .warn { color:#ff7a6b; font-weight:bold; } .dim { color:#7d93ab; }
+  .bar { display:inline-block; width:130px; height:11px; background:#33222a; border:1px solid #6b3a4a; vertical-align:middle; }
+  .bar span { display:block; height:100%; background:#e04a5a; }
+  .intent-line { color:#ffb3ab; }
+  #choices { border-color:#7a5a2c; background:#1d180f; }
+  #minimap { font-size:16px; text-align:center; line-height:1.5; }
+  #minimap span { padding:1px 7px; border:1px solid #2c4258; border-radius:3px; color:#8fb3d9; }
+  #minimap span.here { background:#ffd479; color:#14100a; font-weight:bold; }
+  #log { color:#a9bfd4; font-size:11.5px; }
+  #log div:last-child { color:#fff; }
+  .legend { font-size:12.5px; color:#a9bfd4; line-height:1.7; }
+  #overlay, #help { position:fixed; inset:0; background:rgba(4,8,12,.78); display:flex; align-items:center; justify-content:center; z-index:5; }
+  #overlay[hidden], #help[hidden] { display:none; }
+  .card { background:#141e2a; border:2px solid #ffd479; border-radius:10px; padding:26px 34px; max-width:640px; text-align:center; line-height:1.6; }
+  .card h2 { color:#ffd479; margin:0 0 10px; }
+  footer { padding:2px 14px 10px; color:#7d93ab; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⛰ WHEN THE MOUNTAIN CALLS</h1>
+  <span class="sub">ASCII Roguelike · 9 seeded regions · telegraphed tactics</span>
+  <label><span id="seedLabel">Seed</span> <input id="seedInput" size="9" aria-label="Seed"></label>
+  <button id="newSeed">Play seed</button>
+  <button id="randomSeed">🎲 Random seed</button>
+  <button id="helpBtn">? Help</button>
+</header>
+<main>
+  <pre id="map" aria-label="ASCII map of the mountain pass"></pre>
+  <aside>
+    <div class="panel"><div id="region"></div><div id="hp"></div><div id="quest"></div><div id="clue"></div></div>
+    <div class="panel" id="gear"></div>
+    <div class="panel" id="intent"></div>
+    <div class="panel" id="choices"></div>
+    <div class="panel"><div id="minimap"></div></div>
+    <div class="panel legend"><b>Legend:</b> @ you · # rock · T pine cover · ^ high ground (+1 dmg) · : scree · ~ ice (slides) ·
+      + pass · x thorn gate · I ice gate · = chasm gate · &lt; trailhead home · % rockslide ·
+      w wolf · r ram · s slinger · O brute · W wraith · B beast · <span style="background:rgba(255,45,45,.5);color:#fff;padding:0 4px">red</span> = strikes next turn</div>
+    <div class="panel" id="log"></div>
+  </aside>
+</main>
+<footer>Controls: arrows / WASD / hjkl+yubn move &amp; bump-attack · . wait-focus · b brace · f throw stone (stun) · q tonic · ? help · R retry seed.
+  All ASCII art, text and code are original work made for this game; no external assets or libraries.</footer>
+<div id="overlay" hidden><div class="card"><h2 id="overlayTitle"></h2><div id="overlayText"></div></div></div>
+<div id="help" hidden><div class="card"><h2>How to cross the pass</h2>
+  <p>Climb Regions 1→9 through the + passes. Each seed sets ONE quest in Region 9; the clue is always true.
+  Gear found on the way opens gates: machete→thorn (x), crampons→ice (I), rope→chasm (=).
+  Finish the quest, then return to &lt; — but the pass changes behind you: rockslides, storm-ice, warden wolves. Death ends the run.</p>
+  <p><b>Ordinary encounters are the game:</b> every foe telegraphs its strike on red tiles one turn early.
+  Wolves pounce your tile, rams charge a line (sidestep = they stun themselves), slingers shoot (break line of sight, or stand in pine T),
+  brutes slam 3×3. Your answers: step off the red, throw a stone (f) to stun and cancel, brace (b) to halve,
+  wait (.) to focus a harder hit, drink a tonic (q), hold high ground (^), or retreat through a pass — foes lose you across regions.</p>
+  <p>Move: arrows / WASD / hjkl / yubn diagonals · bump to attack · ? closes this.</p></div></div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
